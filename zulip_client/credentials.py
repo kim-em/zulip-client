@@ -58,3 +58,28 @@ def get_default_site() -> str:
 def list_sites() -> List[str]:
     """List all configured site names."""
     return list(load_credentials()["sites"].keys())
+
+
+def get_bot_credentials(site_name: Optional[str] = None) -> SiteCredentials:
+    """Get bot credentials for a specific site.
+
+    The credentials file may have a 'bot' sub-key per site with
+    separate email/api_key for a bot account.
+    """
+    credentials = load_credentials()
+    site = site_name or credentials["default"]
+
+    if site not in credentials["sites"]:
+        available = ", ".join(credentials["sites"].keys())
+        raise ValueError(f"Site '{site}' not found. Available sites: {available}")
+
+    site_data = credentials["sites"][site]
+    bot = site_data.get("bot")
+    if not bot:
+        raise ValueError(f"No bot credentials configured for site '{site}'")
+
+    return SiteCredentials(
+        email=bot["email"],
+        api_key=bot["api_key"],
+        site=site_data["site"],
+    )

@@ -55,9 +55,9 @@ class ZulipClient:
         }
 
         data = None
-        if method == "GET" and params:
+        if method in ("GET", "DELETE") and params:
             url = f"{url}?{urlencode(params)}"
-        elif method == "POST" and params:
+        elif method in ("POST", "PATCH") and params:
             headers["Content-Type"] = "application/x-www-form-urlencoded"
             data = urlencode(params).encode()
 
@@ -464,3 +464,73 @@ class ZulipClient:
             sys.stderr.flush()
 
         return all_messages
+
+    # --- Messaging and interaction methods ---
+
+    def send_message(
+        self,
+        msg_type: str,
+        to: Union[str, List[int]],
+        content: str,
+        topic: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Send a message.
+
+        For DMs: msg_type='direct', to=[user_id, ...]
+        For streams: msg_type='stream', to='stream_name', topic='topic'
+        """
+        params: Dict[str, Any] = {"type": msg_type, "content": content}
+        if isinstance(to, list):
+            params["to"] = json.dumps(to)
+        else:
+            params["to"] = to
+        if topic:
+            params["topic"] = topic
+        return self._request("POST", "/messages", params)
+
+    def update_message(self, message_id: int, content: str) -> Dict[str, Any]:
+        """Update the content of a message."""
+        return self._request("PATCH", f"/messages/{message_id}", {"content": content})
+
+    def add_reaction(self, message_id: int, emoji_name: str) -> Dict[str, Any]:
+        """Add an emoji reaction to a message."""
+        return self._request("POST", f"/messages/{message_id}/reactions",
+                             {"emoji_name": emoji_name})
+
+    def remove_reaction(self, message_id: int, emoji_name: str) -> Dict[str, Any]:
+        """Remove an emoji reaction from a message."""
+        return self._request("DELETE", f"/messages/{message_id}/reactions",
+                             {"emoji_name": emoji_name})
+
+    def set_typing(self, op: str, to: List[int]) -> Dict[str, Any]:
+        """Send a typing notification. op='start' or 'stop'."""
+        return self._request("POST", "/typing",
+                             {"op": op, "to": json.dumps(to)})
+
+    def register_event_queue(
+        self, event_types: Optional[List[str]] = None
+    ) -> Dict[str, Any]:
+        """Register an event queue for real-time events.
+
+        Unlike register(), this is for event-driven bots, not initial state.
+        """
+        params: Dict[str, Any] = {}
+        if event_types:
+            params["event_types"] = json.dumps(event_types)
+        response = self._request("POST", "/register", params)
+        if response.get("result") != "success":
+            raise RuntimeError(f"Register event queue failed: {response.get('msg')}")
+        return response
+
+    def get_events(
+        self, queue_id: str, last_event_id: int
+    ) -> Dict[str, Any]:
+        """Long-poll for events from a registered queue."""
+        return self._request("GET", "/events", {
+            "queue_id": queue_id,
+            "last_event_id": str(last_event_id),
+        })
+
+    def get_profile(self) -> Dict[str, Any]:
+        """Get the bot's own user profile."""
+        return self._request("GET", "/users/me")
