@@ -190,6 +190,18 @@ zulip-client sites
 
 Both directories are gitignored.
 
+## Search
+
+Full-text search across all synced Zulip messages:
+
+```bash
+./search.sh "termination" --after 2024-01-01
+./search.sh "simp" --from "Kim Morrison"
+./search.sh "RFC" --format oneline --limit 20
+```
+
+Rebuild index: `python3 ~/projects/corpus/search/indexers/zulip.py`
+
 ## Development
 
 ```bash
