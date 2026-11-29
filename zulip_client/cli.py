@@ -41,6 +41,8 @@ from .database import (
     validate_sync_all_state,
     get_message_count_for_site,
     get_max_message_id_for_site,
+    get_max_dm_message_id,
+    insert_dm_messages,
     get_topic_by_names,
     get_summary,
     save_summary,
@@ -148,6 +150,7 @@ def cmd_sync(args: argparse.Namespace) -> None:
     for site_name in sites:
         if do_all:
             _sync_all(site_name, args.verbose, args.limit, force_full=do_full)
+            _sync_dms(site_name, args.verbose)
         else:
             if do_unread:
                 _sync_unread(site_name, args.verbose, args.limit)
@@ -157,6 +160,26 @@ def cmd_sync(args: argparse.Namespace) -> None:
                 _sync_mine(site_name, args.verbose, args.limit)
         if len(sites) > 1:
             print()
+
+
+def _sync_dms(site_name: str, verbose: bool) -> None:
+    """Sync direct messages: everything on first run, then only newer ids."""
+    client = ZulipClient(site_name)
+    site_id = get_or_create_site(site_name, client.site_url)
+    after = get_max_dm_message_id(site_id)
+    if verbose:
+        print(f"DM sync from {'the oldest' if after is None else after}...", flush=True)
+    inserted = 0
+    fetched = 0
+    for page in client.iter_dm_pages(after):
+        fetched += len(page)
+        inserted += insert_dm_messages(site_id, page)
+        if verbose:
+            sys.stderr.write(f"  Fetched {fetched} DMs, {inserted} new...\r")
+            sys.stderr.flush()
+    if verbose:
+        sys.stderr.write("\n")
+    print(f"DM sync complete. {inserted} new direct messages.", flush=True)
 
 
 def _sync_all(site_name: str, verbose: bool, limit: Optional[int] = None, force_full: bool = False) -> None:

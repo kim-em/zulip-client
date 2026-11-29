@@ -6,7 +6,7 @@ import base64
 import json
 import sys
 import time
-from typing import Any, Callable, Dict, List, Optional, Union
+from typing import Any, Callable, Dict, Iterator, List, Optional, Union
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError
@@ -464,6 +464,47 @@ class ZulipClient:
             sys.stderr.flush()
 
         return all_messages
+
+    def iter_dm_pages(
+        self,
+        after_message_id: Optional[int],
+        batch_size: int = 1000,
+    ) -> Iterator[List[Dict[str, Any]]]:
+        """Yield pages of direct messages with id > after_message_id (None = from the oldest).
+
+        Yields page by page so the caller can store each one as it arrives and an
+        interrupted backfill resumes from what was stored. Stops on `found_newest`,
+        the server's own signal, rather than on the length of a page.
+        """
+        anchor = "oldest" if after_message_id is None else str(after_message_id + 1)
+
+        while True:
+            response = self._request(
+                "GET",
+                "/messages",
+                {
+                    "narrow": json.dumps([{"operator": "is", "operand": "dm"}]),
+                    "anchor": anchor,
+                    "num_before": "0",
+                    "num_after": str(batch_size),
+                    "apply_markdown": "false",
+                },
+            )
+
+            if response.get("result") != "success":
+                raise RuntimeError(f"Get DMs failed: {response.get('msg')}")
+
+            raw_messages = response.get("messages", [])
+            page = [
+                m for m in raw_messages
+                if after_message_id is None or m["id"] > after_message_id
+            ]
+            if page:
+                yield page
+
+            if response.get("found_newest") or not raw_messages:
+                break
+            anchor = str(raw_messages[-1]["id"] + 1)
 
     # --- Messaging and interaction methods ---
 

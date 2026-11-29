@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import html
+import json
 import re
 import sqlite3
 from datetime import datetime
@@ -80,6 +81,25 @@ CREATE TABLE IF NOT EXISTS sync_all_state (
   last_synced_message_id INTEGER NOT NULL,
   message_count INTEGER NOT NULL
 );
+
+-- Direct messages (one-to-one and group). Kept apart from `messages`, which
+-- requires a topic and is what the stream-volume figures downstream count.
+CREATE TABLE IF NOT EXISTS dm_messages (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  site_id INTEGER NOT NULL REFERENCES sites(id),
+  message_id INTEGER NOT NULL,
+  recipient_id INTEGER NOT NULL,
+  participants TEXT NOT NULL,
+  participant_emails TEXT NOT NULL,
+  sender_name TEXT NOT NULL,
+  sender_email TEXT NOT NULL,
+  content TEXT NOT NULL,
+  timestamp INTEGER NOT NULL,
+  raw_json TEXT,
+  UNIQUE(site_id, message_id)
+);
+CREATE INDEX IF NOT EXISTS idx_dm_messages_timestamp ON dm_messages(timestamp);
+CREATE INDEX IF NOT EXISTS idx_dm_messages_recipient ON dm_messages(site_id, recipient_id);
 
 -- AI-generated summaries
 CREATE TABLE IF NOT EXISTS summaries (
@@ -1152,3 +1172,50 @@ def rebuild_fts_index() -> Dict[str, int]:
     msg_count = db.execute("SELECT COUNT(*) as count FROM messages_fts").fetchone()["count"]
     sum_count = db.execute("SELECT COUNT(*) as count FROM summaries_fts").fetchone()["count"]
     return {"messages": msg_count, "summaries": sum_count}
+
+
+def get_max_dm_message_id(site_id: int) -> Optional[int]:
+    """Return the highest DM message id stored for a site, or None."""
+    db = get_database()
+    row = db.execute(
+        "SELECT MAX(message_id) FROM dm_messages WHERE site_id = ?", (site_id,)
+    ).fetchone()
+    return row[0] if row else None
+
+
+def insert_dm_messages(site_id: int, messages: List[Dict[str, Any]]) -> int:
+    """Insert direct messages, returning count of new messages.
+
+    `participants` and `participant_emails` list everyone in the conversation
+    (including Kim), sorted, joined with ", ", so a conversation can be grouped
+    by either them or `recipient_id`.
+    """
+    db = get_database()
+    inserted = 0
+    for msg in messages:
+        if msg.get("type") != "private":
+            continue
+        people = sorted(msg["display_recipient"], key=lambda u: u["email"])
+        cursor = db.execute(
+            """
+            INSERT OR IGNORE INTO dm_messages
+            (site_id, message_id, recipient_id, participants, participant_emails,
+             sender_name, sender_email, content, timestamp, raw_json)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                site_id,
+                msg["id"],
+                msg["recipient_id"],
+                ", ".join(u["full_name"] for u in people),
+                ", ".join(u["email"] for u in people),
+                msg["sender_full_name"],
+                msg["sender_email"],
+                msg["content"],
+                msg["timestamp"],
+                json.dumps(msg),
+            ),
+        )
+        inserted += cursor.rowcount
+    db.commit()
+    return inserted
